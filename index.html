@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1020">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="arc hub">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <title>arc.app.hub</title>
 <meta name="description" content="アプリの入口をひとまとめにしたページです。">
 <style>
@@ -186,6 +193,8 @@
   const $grid = document.getElementById("grid");
   const $status = document.getElementById("status");
 
+  const CACHE_KEY = "arc_hub_apps_v1";
+
   let apps = [];
   let category = ALL;
   let query = "";
@@ -198,6 +207,17 @@
 
   function isNew(app) {
     return Date.now() - new Date(app.created_at).getTime() < NEW_DAYS * 86400000;
+  }
+
+  function loadCache() {
+    try {
+      const r = JSON.parse(localStorage.getItem(CACHE_KEY));
+      return Array.isArray(r) ? r : null;
+    } catch (e) { return null; }
+  }
+
+  function saveCache(list) {
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify(list)); } catch (e) { /* 保存できない環境 */ }
   }
 
   function showStatus(title, detail) {
@@ -307,26 +327,44 @@
       showStatus("設定がまだ完了していません。", document.createTextNode("config.js に Supabase の URL と anon キーを入力してください。"));
       return;
     }
-    const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
-    const { data, error } = await sb
-      .from("apps")
-      .select("*")
-      .eq("visible", true)
-      .order("sort_order", { ascending: true })
-      .order("created_at", { ascending: true });
+    let data = null, error = null;
+    try {
+      const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+      ({ data, error } = await sb
+        .from("apps")
+        .select("*")
+        .eq("visible", true)
+        .order("sort_order", { ascending: true })
+        .order("created_at", { ascending: true }));
+    } catch (e) { error = e; }
 
     if (error) {
       console.error(error);
+      const cached = loadCache();
+      if (cached) {
+        // 通信できないときは、前回表示した一覧を出す
+        apps = cached;
+        renderChips();
+        renderGrid();
+        return;
+      }
       showStatus("読み込めませんでした。", document.createTextNode("時間をおいて、ページを再読み込みしてください。"));
       return;
     }
     apps = data || [];
+    saveCache(apps);
     renderChips();
     renderGrid();
   }
 
   $q.addEventListener("input", () => { query = $q.value; renderGrid(); });
   init();
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("sw.js").catch(err => console.error(err));
+    });
+  }
 })();
 </script>
 </body>
