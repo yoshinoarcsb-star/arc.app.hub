@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0b1020">
+<link rel="manifest" href="manifest.webmanifest">
+<title>PWA診断</title>
+<style>
+  body { margin: 0; padding: 16px; font: 15px/1.6 "Hiragino Sans","Noto Sans JP",sans-serif; color: #f2f5ff; background: #0b1020; }
+  h1 { font-size: 1.2rem; margin: 0 0 4px; }
+  p.sub { margin: 0 0 14px; color: #9aa6c8; font-size: .85rem; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  li { padding: 10px 12px; background: #151d38; border: 1px solid #2b3760; border-radius: 12px; overflow-wrap: anywhere; }
+  li b { display: block; }
+  li small { color: #9aa6c8; }
+  .ok { border-left: 5px solid #6fd1a0; }
+  .ng { border-left: 5px solid #ff7e8b; }
+  .wait { border-left: 5px solid #ffc857; }
+  button { margin-top: 14px; min-height: 44px; padding: 8px 18px; font: inherit; font-weight: 800; border: 0; border-radius: 999px; background: #7aa8ff; color: #0b1020; }
+</style>
+</head>
+<body>
+<h1>PWA診断</h1>
+<p class="sub">このページのスクリーンショットを送ってください。</p>
+<ul id="out"></ul>
+<button id="reg" type="button">Service Workerを登録し直す</button>
+<button id="inst" type="button" hidden>インストールを試す</button>
+
+<script>
+(function () {
+  "use strict";
+  const out = document.getElementById("out");
+  const rows = {};
+  function row(key, state, title, detail) {
+    let li = rows[key];
+    if (!li) { li = document.createElement("li"); li.append(document.createElement("b"), document.createElement("small")); out.append(li); rows[key] = li; }
+    li.className = state;
+    li.firstChild.textContent = (state === "ok" ? "✅ " : state === "ng" ? "❌ " : "⏳ ") + title;
+    li.lastChild.textContent = detail || "";
+  }
+
+  // 1. 基本情報
+  const ua = navigator.userAgent;
+  const inApp = /Line\/|FBAN|FBAV|Instagram|Twitter|; wv\)|MicroMessenger|NAVER/i.test(ua);
+  row("ctx", window.isSecureContext ? "ok" : "ng", "HTTPS(安全な接続)", location.href);
+  row("ua", inApp ? "ng" : "ok", inApp ? "アプリ内ブラウザの可能性あり" : "ブラウザの種類", ua);
+  row("mode", "ok", "表示モード", matchMedia("(display-mode: standalone)").matches ? "standalone(すでにアプリとして開いています)" : "ブラウザ表示");
+
+  // 2. manifest とアイコン
+  const link = document.querySelector('link[rel="manifest"]');
+  fetch(link.href, { cache: "no-store" }).then(async res => {
+    const type = res.headers.get("content-type") || "(なし)";
+    if (!res.ok) { row("man", "ng", "manifest を取得できません", "HTTP " + res.status + " / " + link.href); return; }
+    let m;
+    try { m = JSON.parse(await res.text()); } catch (e) { row("man", "ng", "manifest がJSONとして読めません", type); return; }
+    row("man", "ok", "manifest を取得", "HTTP " + res.status + " / " + type + " / start_url=" + m.start_url + " / display=" + m.display);
+    (m.icons || []).forEach((ic, i) => {
+      const url = new URL(ic.src, link.href).href;
+      const key = "ic" + i;
+      row(key, "wait", "アイコン確認中: " + ic.src, "");
+      const img = new Image();
+      img.onload = () => {
+        const want = ic.sizes;
+        const got = img.naturalWidth + "x" + img.naturalHeight;
+        row(key, want === got ? "ok" : "ng", "アイコン " + ic.src + (ic.purpose ? " (" + ic.purpose + ")" : ""), "宣言 " + want + " / 実際 " + got);
+      };
+      img.onerror = () => row(key, "ng", "アイコンを読み込めません: " + ic.src, url);
+      img.src = url + (url.includes("?") ? "&" : "?") + "t=" + Date.now();
+    });
+  }).catch(e => row("man", "ng", "manifest の取得に失敗", String(e)));
+
+  // 3. Service Worker
+  function describe(reg) {
+    const w = reg.active || reg.waiting || reg.installing;
+    return "scope=" + reg.scope + " / 状態=" + (w ? w.state : "不明");
+  }
+  async function registerSW() {
+    if (!("serviceWorker" in navigator)) { row("sw", "ng", "Service Worker 非対応", ""); return; }
+    row("sw", "wait", "Service Worker を登録中…", "");
+    try {
+      const reg = await navigator.serviceWorker.register("sw.js");
+      await navigator.serviceWorker.ready;
+      row("sw", "ok", "Service Worker が有効", describe(reg));
+    } catch (e) {
+      row("sw", "ng", "Service Worker の登録に失敗", String(e));
+    }
+  }
+  document.getElementById("reg").addEventListener("click", registerSW);
+  registerSW();
+
+  // 4. インストール可能かどうか
+  let ev = null;
+  row("bip", "wait", "インストール可能の通知を待っています", "数秒待っても ⏳ のままなら、Chromeがインストール可能と判断していません。");
+  window.addEventListener("beforeinstallprompt", e => {
+    e.preventDefault(); ev = e;
+    row("bip", "ok", "Chromeがインストール可能と判断しました", "下のボタンで試せます。");
+    document.getElementById("inst").hidden = false;
+  });
+  window.addEventListener("appinstalled", () => row("bip", "ok", "インストールされました", ""));
+  document.getElementById("inst").addEventListener("click", async () => {
+    if (!ev) return;
+    ev.prompt();
+    const r = await ev.userChoice;
+    row("choice", r.outcome === "accepted" ? "ok" : "ng", "インストールの選択結果", r.outcome);
+  });
+})();
+</script>
+</body>
+</html>

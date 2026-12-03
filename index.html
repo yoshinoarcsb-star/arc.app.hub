@@ -45,6 +45,14 @@
   h1 { margin: 0; font-size: 1.7rem; font-weight: 900; letter-spacing: .02em; line-height: 1.2; }
   h1 span { background: linear-gradient(90deg, var(--c0), var(--c4), var(--c3)); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .lead { margin: 6px 0 0; color: var(--muted); font-size: .92rem; }
+  .install {
+    margin: 10px 0 0; min-height: 44px; padding: 8px 18px;
+    font: inherit; font-size: .9rem; font-weight: 800;
+    color: #0b1020; background: var(--accent);
+    border: 0; border-radius: 999px; cursor: pointer;
+  }
+  .install[hidden] { display: none; }
+  @media (display-mode: standalone) { .install { display: none !important; } }
 
   /* 検索と絞り込みは、スクロールしても上に残す */
   .tools {
@@ -159,6 +167,7 @@
   <div class="wrap">
     <h1>arc<span>.app.hub</span></h1>
     <p class="lead">使うアプリをここから開きます。</p>
+    <button id="install" class="install" type="button" hidden>ホーム画面にインストール</button>
   </div>
 </header>
 
@@ -359,6 +368,23 @@
 
   $q.addEventListener("input", () => { query = $q.value; renderGrid(); });
   init();
+
+  // インストールできる状態になったときだけ、ボタンを出す
+  let installEvent = null;
+  const $install = document.getElementById("install");
+  window.addEventListener("beforeinstallprompt", e => {
+    e.preventDefault();
+    installEvent = e;
+    $install.hidden = false;
+  });
+  $install.addEventListener("click", async () => {
+    if (!installEvent) return;
+    installEvent.prompt();
+    try { await installEvent.userChoice; } catch (err) { /* 何もしない */ }
+    installEvent = null;
+    $install.hidden = true;
+  });
+  window.addEventListener("appinstalled", () => { $install.hidden = true; });
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
